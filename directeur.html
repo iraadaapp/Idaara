@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDAARA Directeur</title>
+<style>
+body{margin:0 auto;max-width:520px;padding:16px;font-family:system-ui,sans-serif;background:#fff;color:#12233f}
+h1{background:#12233f;color:#fff;padding:16px;border-bottom:4px solid #c9a227;font-size:22px}
+input,select,button{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:12px;font:inherit;border:1px solid #12233f;border-radius:8px}
+button{background:#12233f;color:#fff}
+li{margin:8px 0}
+#message{position:sticky;bottom:0;background:#fff;font-weight:700;padding:8px 0}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>IDAARA — Directeur</h1>
+<form id="connexion">
+<input id="email" type="email" placeholder="Adresse e-mail" required>
+<input id="mdp" type="password" placeholder="Mot de passe" required>
+<button>Se connecter</button>
+</form>
+<div id="app" hidden>
+<h2>Aujourd’hui</h2><ul id="suivi"></ul>
+<h2>Groupes</h2><ul id="groupes"></ul>
+<form id="fGroupe"><input name="name" placeholder="Nom du nouveau groupe" required><button>Ajouter le groupe</button></form>
+<h2>Nouveau talibé</h2>
+<form id="fTalibe"><input name="first_name" placeholder="Prénom" required><input name="last_name" placeholder="Nom" required><select name="group_id" required></select><button>Ajouter le talibé</button></form>
+<h2>Affecter un enseignant</h2>
+<form id="fAffect"><select name="teacher_user_id" required></select><select name="group_id" required></select><button>Affecter</button></form>
+</div>
+<button id="sortir" hidden>Se déconnecter</button>
+<p id="message" role="status"></p>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const dire = t => $("message").textContent = t;
+const jour = new Date().toLocaleDateString("en-CA", {timeZone: "Africa/Dakar"});
+const db = supabase.createClient(URL_PROJET, CLE_PUBLIQUE);
+const ETATS = {present: "Présent", absent: "Absent", late: "En retard"};
+const NOTES = {mastered: "maîtrisé", review: "à revoir", redo: "à reprendre"};
+let daara, affectations = [];
+
+function puces(liste, textes) {
+  liste.textContent = "";
+  for (const t of textes) {
+    const li = document.createElement("li");
+    li.textContent = t;
+    liste.append(li);
+  }
+}
+
+async function afficher() {
+  const {data: {session}} = await db.auth.getSession();
+  if (!session) return;
+  $("connexion").hidden = true;
+  $("sortir").hidden = false;
+  const m = await db.from("daara_memberships").select("daara_id")
+    .eq("user_id", session.user.id).eq("role", "director").eq("status", "active").limit(1);
+  if (m.error || !m.data.length) return dire("Ce compte n’est pas un compte directeur.");
+  daara = m.data[0].daara_id;
+  const lire = (table, colonnes) => db.from(table).select(colonnes).eq("daara_id", daara);
+  const r = await Promise.all([
+    lire("study_groups", "id,name").order("name"),
+    lire("talibes", "id,first_name,last_name").order("first_name"),
+    lire("daara_memberships", "user_id").eq("role", "teacher").eq("status", "active"),
+    db.from("profiles").select("id,email,full_name"),
+    lire("teacher_group_assignments", "group_id,teacher_user_id").is("end_date", null),
+    lire("attendance", "talibe_id,status").eq("day", jour),
+    lire("quran_records", "talibe_id,surah,verse_from,verse_to,grade").order("created_at", {ascending: false}).limit(300)
+  ]);
+  const erreur = r.find(x => x.error);
+  if (erreur) return dire("Chargement impossible : " + erreur.error.message);
+  const [groupes, talibes, profs, profils, aff, presences, coran] = r.map(x => x.data);
+  affectations = aff;
+  const nom = id => { const p = profils.find(x => x.id === id); return p ? p.full_name || p.email : "?"; };
+  puces($("groupes"), groupes.map(g => g.name + " : " +
+    (aff.filter(a => a.group_id === g.id).map(a => nom(a.teacher_user_id)).join(", ") || "sans enseignant")));
+  puces($("suivi"), talibes.map(t => {
+    const p = presences.find(x => x.talibe_id === t.id);
+    const c = coran.find(x => x.talibe_id === t.id);
+    return `${t.first_name} ${t.last_name} : ${p ? ETATS[p.status] : "présence non notée"}` +
+      (c ? ` · sourate ${c.surah}, v. ${c.verse_from}-${c.verse_to} ${NOTES[c.grade] || ""}` : "");
+  }));
+  const optG = () => groupes.map(g => new Option(g.name, g.id));
+  $("fTalibe").group_id.replaceChildren(...optG());
+  $("fAffect").group_id.replaceChildren(...optG());
+  $("fAffect").teacher_user_id.replaceChildren(...profs.map(p => new Option(nom(p.user_id), p.user_id)));
+  $("app").hidden = false;
+}
+
+function formulaire(id, action) {
+  $(id).onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, bouton = f.querySelector("button");
+    bouton.disabled = true;
+    const erreur = await action(Object.fromEntries(new FormData(f)));
+    bouton.disabled = false;
+    dire(erreur ? "Non enregistré : " + erreur.message : "Enregistré.");
+    if (!erreur) { f.reset(); await afficher(); }
+  };
+}
+
+formulaire("fGroupe", async v =>
+  (await db.from("study_groups").insert({daara_id: daara, name: v.name.trim()})).error);
+formulaire("fTalibe", async v => {
+  const t = await db.from("talibes")
+    .insert({daara_id: daara, first_name: v.first_name.trim(), last_name: v.last_name.trim()})
+    .select("id").single();
+  if (t.error) return t.error;
+  return (await db.from("talibe_group_memberships")
+    .insert({daara_id: daara, talibe_id: t.data.id, group_id: v.group_id})).error;
+});
+formulaire("fAffect", async v => {
+  if (affectations.some(a => a.group_id === v.group_id && a.teacher_user_id === v.teacher_user_id))
+    return {message: "cet enseignant est déjà affecté à ce groupe."};
+  return (await db.from("teacher_group_assignments").insert({daara_id: daara, ...v})).error;
+});
+
+$("connexion").onsubmit = async e => {
+  e.preventDefault();
+  const r = await db.auth.signInWithPassword({email: $("email").value.trim(), password: $("mdp").value});
+  if (r.error) return dire("Connexion refusée : " + r.error.message);
+  dire("");
+  afficher();
+};
+$("sortir").onclick = async () => { await db.auth.signOut(); location.reload(); };
+afficher();
+</script>
+</body>
+</html>
