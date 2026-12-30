@@ -64,7 +64,7 @@ async function afficher() {
   const lire = (table, colonnes) => db.from(table).select(colonnes).eq("daara_id", daara);
   const r = await Promise.all([
     lire("study_groups", "id,name").order("name"),
-    lire("talibes", "id,first_name,last_name").order("first_name"),
+        lire("talibes", "id,first_name,last_name").eq("status", "active").order("first_name"),
     lire("daara_memberships", "user_id").eq("role", "teacher").eq("status", "active"),
     db.from("profiles").select("id,email,full_name"),
     lire("teacher_group_assignments", "group_id,teacher_user_id").is("end_date", null),
