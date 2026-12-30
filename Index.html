@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDAARA by IRAADA</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#fff;color:#12233f}
+header{background:#12233f;color:#fff;padding:16px;border-bottom:4px solid #c9a227;font-size:22px;font-weight:700}
+header small{color:#c9a227;font-size:14px;font-weight:400}
+main{max-width:520px;margin:auto;padding:16px}
+input,select,textarea,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #12233f}
+input,select,textarea{display:block;width:100%;box-sizing:border-box;margin:8px 0}
+button{background:#fff;color:#12233f;cursor:pointer}
+button.on{background:#12233f;color:#fff;border-color:#c9a227}
+.eleve{padding:14px 0;border-bottom:1px solid #d9dee8}
+.choix{display:flex;gap:8px;margin-top:8px}
+.choix button{flex:1}
+.coran{margin-top:8px;width:100%}
+#message{position:sticky;bottom:0;background:#fff;padding:8px 0;font-weight:700}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<header>IDAARA <small>by IRAADA</small></header>
+<main>
+<form id="connexion">
+<h2>Connexion</h2>
+<input id="email" type="email" placeholder="Adresse e-mail" required>
+<input id="mdp" type="password" placeholder="Mot de passe" required>
+<button class="on">Se connecter</button>
+</form>
+<section id="app" hidden>
+<h2>Présences du jour</h2>
+<p id="date"></p>
+<div id="liste"></div>
+<p><button id="sortir">Se déconnecter</button></p>
+</section>
+<p id="message" role="status"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const dire = t => $("message").textContent = t;
+const jour = new Date().toLocaleDateString("en-CA", {timeZone: "Africa/Dakar"});
+let db;
+
+async function afficher() {
+  const t = await db.from("talibes").select("id,daara_id,first_name,last_name")
+    .eq("status", "active").order("first_name");
+  const a = await db.from("attendance").select("id,talibe_id,status").eq("day", jour);
+  if (t.error || a.error) return dire("Chargement impossible : " + (t.error || a.error).message);
+  $("connexion").hidden = true;
+  $("app").hidden = false;
+  $("date").textContent = jour.split("-").reverse().join("/");
+  $("liste").textContent = t.data.length ? "" : "Aucun talibé dans vos groupes.";
+  for (const eleve of t.data) {
+    const note = a.data.find(x => x.talibe_id === eleve.id);
+    const bloc = document.createElement("div");
+    bloc.className = "eleve";
+    bloc.textContent = eleve.first_name + " " + eleve.last_name;
+    const choix = document.createElement("div");
+    choix.className = "choix";
+    for (const [code, nom] of [["present","Présent"],["absent","Absent"],["late","En retard"]]) {
+      const b = document.createElement("button");
+      b.textContent = nom;
+      if (note && note.status === code) b.className = "on";
+      b.onclick = () => noter(eleve, note, code);
+      choix.append(b);
+    }
+    const coran = document.createElement("button");
+    coran.textContent = "Coran";
+    coran.className = "coran";
+    coran.onclick = () => ouvrirCoran(eleve, bloc);
+    bloc.append(choix, coran);
+    $("liste").append(bloc);
+  }
+}
+
+const SOURATES = "Al-Fatiha,Al-Baqara,Al-Imran,An-Nisa,Al-Maida,Al-Anam,Al-Araf,Al-Anfal,At-Tawba,Yunus,Hud,Yusuf,Ar-Rad,Ibrahim,Al-Hijr,An-Nahl,Al-Isra,Al-Kahf,Maryam,Ta-Ha,Al-Anbiya,Al-Hajj,Al-Muminun,An-Nur,Al-Furqan,Ash-Shuara,An-Naml,Al-Qasas,Al-Ankabut,Ar-Rum,Luqman,As-Sajda,Al-Ahzab,Saba,Fatir,Ya-Sin,As-Saffat,Sad,Az-Zumar,Ghafir,Fussilat,Ash-Shura,Az-Zukhruf,Ad-Dukhan,Al-Jathiya,Al-Ahqaf,Muhammad,Al-Fath,Al-Hujurat,Qaf,Adh-Dhariyat,At-Tur,An-Najm,Al-Qamar,Ar-Rahman,Al-Waqia,Al-Hadid,Al-Mujadila,Al-Hashr,Al-Mumtahana,As-Saff,Al-Jumua,Al-Munafiqun,At-Taghabun,At-Talaq,At-Tahrim,Al-Mulk,Al-Qalam,Al-Haqqa,Al-Maarij,Nuh,Al-Jinn,Al-Muzzammil,Al-Muddaththir,Al-Qiyama,Al-Insan,Al-Mursalat,An-Naba,An-Naziat,Abasa,At-Takwir,Al-Infitar,Al-Mutaffifin,Al-Inshiqaq,Al-Buruj,At-Tariq,Al-Ala,Al-Ghashiya,Al-Fajr,Al-Balad,Ash-Shams,Al-Layl,Ad-Duha,Ash-Sharh,At-Tin,Al-Alaq,Al-Qadr,Al-Bayyina,Az-Zalzala,Al-Adiyat,Al-Qaria,At-Takathur,Al-Asr,Al-Humaza,Al-Fil,Quraysh,Al-Maun,Al-Kawthar,Al-Kafirun,An-Nasr,Al-Masad,Al-Ikhlas,Al-Falaq,An-Nas".split(",");
+const TYPES = {new_lesson: "Nouvelle leçon", revision: "Muraja’a"};
+const NOTES = {mastered: "Maîtrisé", review: "À revoir", redo: "À reprendre"};
+const options = o => Object.entries(o).map(([v, n]) => `<option value="${v}">${n}</option>`).join("");
+
+async function ouvrirCoran(eleve, bloc) {
+  const ancien = bloc.querySelector("form");
+  if (ancien) return ancien.remove();
+  const f = document.createElement("form");
+  f.innerHTML = `<select name="kind">${options(TYPES)}</select>
+    <select name="surah">${SOURATES.map((n, i) => `<option value="${i + 1}">${i + 1}. ${n}</option>`).join("")}</select>
+    <input name="verse_from" type="number" min="1" max="286" placeholder="Du verset" required>
+    <input name="verse_to" type="number" min="1" max="286" placeholder="Au verset" required>
+    <select name="grade">${options(NOTES)}</select>
+    <textarea name="observation" placeholder="Observation (facultatif)"></textarea>
+    <button class="on coran">Enregistrer</button><div></div>`;
+  bloc.append(f);
+  const histo = f.lastElementChild;
+  async function historique() {
+    const r = await db.from("quran_records").select("*").eq("talibe_id", eleve.id)
+      .order("created_at", {ascending: false}).limit(5);
+    if (r.error) return dire("Historique indisponible : " + r.error.message);
+    histo.textContent = "";
+    for (const x of r.data) {
+      const p = document.createElement("p");
+      p.textContent = `${x.day.split("-").reverse().join("/")} · ${TYPES[x.kind]} · ${SOURATES[x.surah - 1]} ${x.verse_from}-${x.verse_to} · ${NOTES[x.grade] || ""} ${x.observation || ""}`;
+      histo.append(p);
+    }
+  }
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(f));
+    if (+v.verse_to < +v.verse_from) return dire("Le verset de fin doit suivre le verset de début.");
+    const bouton = f.querySelector("button");
+    bouton.disabled = true;
+    const r = await db.from("quran_records")
+      .insert({...v, daara_id: eleve.daara_id, talibe_id: eleve.id, day: jour});
+    bouton.disabled = false;
+    if (r.error) return dire("Non enregistré : " + r.error.message);
+    dire("Enregistré.");
+    f.reset();
+    historique();
+  };
+  historique();
+}
+
+async function noter(eleve, note, status) {
+  dire("Enregistrement…");
+  const table = db.from("attendance");
+  const r = note
+    ? await table.update({status}).eq("id", note.id).select()
+    : await table.insert({daara_id: eleve.daara_id, talibe_id: eleve.id, day: jour, status}).select();
+  if (r.error) dire("Non enregistré : " + r.error.message);
+  else if (!r.data.length) dire("Non enregistré : saisie faite par une autre personne.");
+  else dire("Enregistré.");
+  await afficher();
+}
+
+try {
+  db = supabase.createClient(URL_PROJET, CLE_PUBLIQUE);
+  db.auth.getSession().then(r => { if (r.data.session) afficher(); });
+} catch (e) {
+  dire("Vérifiez l’adresse du projet et la clé dans le fichier.");
+}
+
+$("connexion").onsubmit = async e => {
+  e.preventDefault();
+  if (!db) return;
+  dire("Connexion…");
+  const r = await db.auth.signInWithPassword({email: $("email").value.trim(), password: $("mdp").value});
+  if (r.error) return dire("Connexion refusée : " + r.error.message);
+  dire("");
+  afficher();
+};
+$("sortir").onclick = async () => { await db.auth.signOut(); location.reload(); };
+</script>
+</body>
+</html>
