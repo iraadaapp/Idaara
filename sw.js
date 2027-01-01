@@ -1,7 +1,7 @@
 // Garde l'application disponible sans Internet (jamais les donnees Supabase).
 const CACHE = "idaara-v1";
 const FICHIERS = ["./", "index.html", "config.js", "motdepasse.js", "rapide.js", "motif.js",
-  "hors-ligne.js", "Logo.png",
+    "hors-ligne.js", "coran-hors-ligne.js", "Logo.png",
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"];
 
 self.addEventListener("install", e => {
