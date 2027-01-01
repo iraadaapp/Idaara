@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDAARA Parent</title>
+<style>
+body{margin:0 auto;max-width:520px;padding:16px;font-family:system-ui,sans-serif;background:#fff;color:#12233f}
+h1{background:#12233f;color:#fff;padding:16px;border-bottom:4px solid #c9a227;font-size:22px}
+input,button{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:12px;font:inherit;border:1px solid #12233f;border-radius:8px}
+button{background:#12233f;color:#fff}
+li{margin:8px 0}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1><img src="Logo.png" alt="" height="56" style="vertical-align:middle;margin-right:6px;clip-path:circle(40%)">IDAARA — Parent</h1>
+<form id="connexion">
+<input id="email" type="email" placeholder="Adresse e-mail" required>
+<input id="mdp" type="password" placeholder="Mot de passe" required>
+<button>Se connecter</button>
+</form>
+<div id="app" hidden><div id="enfants"></div><button id="sortir">Se déconnecter</button></div>
+<p id="message" role="status"></p>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const dire = t => $("message").textContent = t;
+const db = supabase.createClient(URL_PROJET, CLE_PUBLIQUE);
+const S = "Al-Fatiha,Al-Baqara,Al-Imran,An-Nisa,Al-Maida,Al-Anam,Al-Araf,Al-Anfal,At-Tawba,Yunus,Hud,Yusuf,Ar-Rad,Ibrahim,Al-Hijr,An-Nahl,Al-Isra,Al-Kahf,Maryam,Ta-Ha,Al-Anbiya,Al-Hajj,Al-Muminun,An-Nur,Al-Furqan,Ash-Shuara,An-Naml,Al-Qasas,Al-Ankabut,Ar-Rum,Luqman,As-Sajda,Al-Ahzab,Saba,Fatir,Ya-Sin,As-Saffat,Sad,Az-Zumar,Ghafir,Fussilat,Ash-Shura,Az-Zukhruf,Ad-Dukhan,Al-Jathiya,Al-Ahqaf,Muhammad,Al-Fath,Al-Hujurat,Qaf,Adh-Dhariyat,At-Tur,An-Najm,Al-Qamar,Ar-Rahman,Al-Waqia,Al-Hadid,Al-Mujadila,Al-Hashr,Al-Mumtahana,As-Saff,Al-Jumua,Al-Munafiqun,At-Taghabun,At-Talaq,At-Tahrim,Al-Mulk,Al-Qalam,Al-Haqqa,Al-Maarij,Nuh,Al-Jinn,Al-Muzzammil,Al-Muddaththir,Al-Qiyama,Al-Insan,Al-Mursalat,An-Naba,An-Naziat,Abasa,At-Takwir,Al-Infitar,Al-Mutaffifin,Al-Inshiqaq,Al-Buruj,At-Tariq,Al-Ala,Al-Ghashiya,Al-Fajr,Al-Balad,Ash-Shams,Al-Layl,Ad-Duha,Ash-Sharh,At-Tin,Al-Alaq,Al-Qadr,Al-Bayyina,Az-Zalzala,Al-Adiyat,Al-Qaria,At-Takathur,Al-Asr,Al-Humaza,Al-Fil,Quraysh,Al-Maun,Al-Kawthar,Al-Kafirun,An-Nasr,Al-Masad,Al-Ikhlas,Al-Falaq,An-Nas".split(",");
+const ETATS = {present: "Présent", absent: "Absent", late: "En retard"};
+const NOTES = {mastered: "maîtrisé", review: "à revoir", redo: "à reprendre"};
+const date = d => d.split("-").reverse().join("/");
+
+function ajouter(balise, texte, parent = $("enfants")) {
+  const el = document.createElement(balise);
+  el.textContent = texte;
+  parent.append(el);
+  return el;
+}
+
+async function afficher() {
+  const {data: {session}} = await db.auth.getSession();
+  if (!session) return;
+  $("connexion").hidden = true;
+  $("app").hidden = false;
+  const liens = await db.from("parent_talibe_links").select("talibe_id")
+    .eq("parent_user_id", session.user.id).eq("status", "active");
+  if (liens.error) return dire("Chargement impossible : " + liens.error.message);
+  const ids = liens.data.map(x => x.talibe_id);
+  const t = await db.from("talibes").select("id,first_name,last_name").in("id", ids);
+  if (t.error) return dire("Chargement impossible : " + t.error.message);
+  $("enfants").textContent = t.data.length ? "" : "Aucun enfant n’est encore associé à ce compte.";
+  for (const e of t.data) {
+    const lire = (table, colonnes) => db.from(table).select(colonnes).eq("talibe_id", e.id)
+      .order("day", {ascending: false}).limit(15);
+    const [p, c] = await Promise.all([
+      lire("attendance", "day,status,justification"),
+      lire("quran_records", "day,surah,verse_from,verse_to,grade,observation")
+    ]);
+    if (p.error || c.error) return dire("Chargement impossible.");
+    ajouter("h2", `${e.first_name} ${e.last_name}`);
+    ajouter("h3", "Coran");
+    const coran = ajouter("ul", "");
+    for (const x of c.data)
+      ajouter("li", `${date(x.day)} · ${S[x.surah - 1]} ${x.verse_from}-${x.verse_to} ${NOTES[x.grade] || ""} ${x.observation || ""}`, coran);
+    ajouter("h3", "Présences");
+    const presences = ajouter("ul", "");
+    for (const x of p.data)
+      ajouter("li", `${date(x.day)} : ${ETATS[x.status]} ${x.justification || ""}`, presences);
+  }
+}
+
+$("connexion").onsubmit = async e => {
+  e.preventDefault();
+  const r = await db.auth.signInWithPassword({email: $("email").value.trim(), password: $("mdp").value});
+  if (r.error) return dire("Connexion refusée : " + r.error.message);
+  dire("");
+  afficher();
+};
+$("sortir").onclick = async () => { await db.auth.signOut(); location.reload(); };
+afficher();
+</script>
+<script src="motdepasse.js"></script>
+</body>
+</html>
