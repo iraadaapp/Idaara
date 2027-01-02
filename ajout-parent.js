@@ -24,7 +24,7 @@
     if (!confirm(`Avez-vous vérifié que cette personne est bien responsable de ${enfant} ?`)) return;
     const bouton = f.querySelector("button");
     bouton.disabled = true;
-    const r = await db.functions.invoke("ajouter-parent", {body: Object.fromEntries(new FormData(f))});
+        const r = await db.functions.invoke("smart-endpoint", {body: Object.fromEntries(new FormData(f))});
     bouton.disabled = false;
     const erreur = r.error?.message || r.data?.erreur;
     if (erreur) return dire("Non associé : " + erreur);
